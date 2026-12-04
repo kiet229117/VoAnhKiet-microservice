@@ -1,6 +1,8 @@
 package com.example.order_service.service;
 
 import com.example.order_service.client.ProductClient;
+import com.example.order_service.dto.OrderInventoryEvent;
+import com.example.order_service.dto.OrderInventoryItemEvent;
 import com.example.order_service.dto.OrderItemRequest;
 import com.example.order_service.dto.OrderItemResponse;
 import com.example.order_service.dto.OrderRequest;
@@ -10,6 +12,7 @@ import com.example.order_service.dto.ProductResponse;
 import com.example.order_service.entity.OrderItem;
 import com.example.order_service.entity.PurchaseOrder;
 import com.example.order_service.exception.ResourceNotFoundException;
+import com.example.order_service.messaging.OrderInventoryProducer;
 import com.example.order_service.repository.OrderItemRepository;
 import com.example.order_service.repository.OrderRepository;
 import jakarta.annotation.PostConstruct;
@@ -33,18 +36,21 @@ public class OrderService {
     private final RestClient userClient;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final OrderInventoryProducer orderInventoryProducer;
 
     public OrderService(ProductClient productClient,
                         RestClient.Builder builder,
                         @Value("${services.notification.url}") String notificationUrl,
                         @Value("${services.user.url}") String userUrl,
                         OrderRepository orderRepository,
-                        OrderItemRepository orderItemRepository) {
+                        OrderItemRepository orderItemRepository,
+                        OrderInventoryProducer orderInventoryProducer) {
         this.productClient = productClient;
         this.notificationClient = builder.baseUrl(notificationUrl).build();
         this.userClient = builder.baseUrl(userUrl).build();
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
+        this.orderInventoryProducer = orderInventoryProducer;
     }
 
     @PostConstruct
@@ -165,6 +171,28 @@ public class OrderService {
         if (saved.getOrderCode() == null || saved.getOrderCode().isBlank()) {
             saved.setOrderCode("PO-2026-" + (100 + saved.getId()));
             saved = orderRepository.save(saved);
+        }
+
+        // Gửi sự kiện bất đồng bộ qua RabbitMQ sang Inventory Service để xử lý tồn kho
+        try {
+            List<OrderInventoryItemEvent> eventItems = saved.getItems().stream()
+                    .map(item -> new OrderInventoryItemEvent(
+                            item.getProductId(),
+                            item.getProductName(),
+                            item.getQuantity()
+                    ))
+                    .toList();
+
+            OrderInventoryEvent inventoryEvent = new OrderInventoryEvent(
+                    saved.getId(),
+                    saved.getOrderCode(),
+                    saved.getSupplierName(),
+                    "INBOUND_ORDER",
+                    eventItems
+            );
+            orderInventoryProducer.sendOrderInventoryEvent(inventoryEvent);
+        } catch (Exception ex) {
+            System.err.println("[OrderProducer] Không thể gửi sự kiện tới RabbitMQ: " + ex.getMessage());
         }
 
         try {
