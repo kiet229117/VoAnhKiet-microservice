@@ -1,12 +1,16 @@
 package com.example.inventory_service.service;
 
+import com.example.inventory_service.client.ProductClient;
+import com.example.inventory_service.dto.*;
 import com.example.inventory_service.entity.Inventory;
 import com.example.inventory_service.entity.InventoryTransaction;
+import com.example.inventory_service.exception.ResourceNotFoundException;
 import com.example.inventory_service.repository.InventoryRepository;
 import com.example.inventory_service.repository.InventoryTransactionRepository;
 import jakarta.annotation.PostConstruct;
-import org.springframework.http.ResponseEntity;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
 import java.time.LocalDateTime;
@@ -18,16 +22,18 @@ import java.util.Optional;
 @Service
 public class InventoryService {
 
-    private final RestClient productClient;
+    private final ProductClient productClient;
     private final RestClient notificationClient;
     private final InventoryRepository inventoryRepository;
     private final InventoryTransactionRepository transactionRepository;
 
-    public InventoryService(RestClient.Builder builder,
+    public InventoryService(ProductClient productClient,
+                            RestClient.Builder builder,
+                            @Value("${services.notification.url}") String notificationUrl,
                             InventoryRepository inventoryRepository,
                             InventoryTransactionRepository transactionRepository) {
-        this.productClient = builder.baseUrl("http://localhost:8081").build();
-        this.notificationClient = builder.baseUrl("http://localhost:8085").build();
+        this.productClient = productClient;
+        this.notificationClient = builder.baseUrl(notificationUrl).build();
         this.inventoryRepository = inventoryRepository;
         this.transactionRepository = transactionRepository;
     }
@@ -37,82 +43,89 @@ public class InventoryService {
         try {
             if (inventoryRepository.count() == 0) {
                 String now = LocalDateTime.now().toString();
-                inventoryRepository.save(new Inventory(1, "KHO-A-KE-01", 15, 10, now));
-                inventoryRepository.save(new Inventory(2, "KHO-A-KE-02", 5, 10, now));
+                inventoryRepository.save(new Inventory(1, "KHO-A-KE-01", 25, 10, now));
+                inventoryRepository.save(new Inventory(2, "KHO-A-KE-02", 8, 10, now));
                 inventoryRepository.save(new Inventory(3, "KHO-B-KE-01", 3, 5, now));
+                inventoryRepository.save(new Inventory(4, "KHO-B-KE-02", 12, 5, now));
+                inventoryRepository.save(new Inventory(5, "KHO-C-KE-01", 4, 6, now));
             }
         } catch (Exception ignored) {
         }
     }
 
-    public List<Inventory> getAll() {
-        return inventoryRepository.findAll();
+    private InventoryResponse toResponse(Inventory inv) {
+        int qty = inv.getQuantity() != null ? inv.getQuantity() : 0;
+        int min = inv.getMinStockLevel() != null ? inv.getMinStockLevel() : 0;
+        return new InventoryResponse(
+                inv.getId(),
+                inv.getProductId(),
+                inv.getLocation(),
+                qty,
+                min,
+                qty <= min,
+                inv.getUpdatedAt()
+        );
     }
 
-    public Optional<Inventory> getById(int id) {
-        return inventoryRepository.findById(id);
+    public List<InventoryResponse> getAll() {
+        return inventoryRepository.findAll().stream().map(this::toResponse).toList();
     }
 
-    public Inventory create(Map<String, Object> payload) {
-        Inventory inv = new Inventory();
-        inv.setLocation((String) payload.getOrDefault("location", "KHO-A-KE-01"));
-        inv.setQuantity(((Number) payload.getOrDefault("quantity", 0)).intValue());
-        inv.setMinStockLevel(((Number) payload.getOrDefault("minStockLevel", 5)).intValue());
-        inv.setUpdatedAt(LocalDateTime.now().toString());
-        inv.setProductId(payload.containsKey("productId") ? ((Number) payload.get("productId")).intValue() : 1);
-
-        return inventoryRepository.save(inv);
+    public InventoryResponse getById(Integer id) {
+        Inventory inv = inventoryRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tồn kho: " + id));
+        return toResponse(inv);
     }
 
-    public Optional<Inventory> update(int id, Map<String, Object> payload) {
-        Optional<Inventory> invOpt = inventoryRepository.findById(id);
-        if (invOpt.isEmpty()) {
-            return Optional.empty();
+    public InventoryResponse create(InventoryRequest request) {
+        Inventory inv = new Inventory(
+                request.productId(),
+                request.location().trim(),
+                request.quantity(),
+                request.minStockLevel() != null ? request.minStockLevel() : 5,
+                LocalDateTime.now().toString()
+        );
+        return toResponse(inventoryRepository.save(inv));
+    }
+
+    public InventoryResponse update(Integer id, InventoryRequest request) {
+        Inventory inv = inventoryRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tồn kho: " + id));
+        inv.setProductId(request.productId());
+        inv.setLocation(request.location().trim());
+        inv.setQuantity(request.quantity());
+        if (request.minStockLevel() != null) {
+            inv.setMinStockLevel(request.minStockLevel());
         }
-
-        Inventory inv = invOpt.get();
-        if (payload.containsKey("productId")) inv.setProductId(((Number) payload.get("productId")).intValue());
-        if (payload.containsKey("location")) inv.setLocation(String.valueOf(payload.get("location")));
-        if (payload.containsKey("quantity")) inv.setQuantity(((Number) payload.get("quantity")).intValue());
-        if (payload.containsKey("minStockLevel")) inv.setMinStockLevel(((Number) payload.get("minStockLevel")).intValue());
         inv.setUpdatedAt(LocalDateTime.now().toString());
-
-        return Optional.of(inventoryRepository.save(inv));
+        return toResponse(inventoryRepository.save(inv));
     }
 
-    public boolean delete(int id) {
+    public void delete(Integer id) {
         if (!inventoryRepository.existsById(id)) {
-            return false;
+            throw new ResourceNotFoundException("Không tìm thấy tồn kho: " + id);
         }
         inventoryRepository.deleteById(id);
-        return true;
     }
 
-    public Optional<Map<String, Object>> getInventoryByProduct(int productId) {
-        return inventoryRepository.findFirstByProductId(productId)
-                .map(inv -> {
-                    Map<String, Object> result = new LinkedHashMap<>();
-                    result.put("id", inv.getId());
-                    result.put("productId", inv.getProductId());
-                    result.put("location", inv.getLocation());
-                    result.put("quantity", inv.getQuantity());
-                    result.put("minStockLevel", inv.getMinStockLevel());
-                    result.put("updatedAt", inv.getUpdatedAt());
-                    try {
-                        Object productInfo = productClient.get()
-                                .uri("/api/products/{id}", productId)
-                                .retrieve()
-                                .body(Object.class);
-                        result.put("product", productInfo);
-                    } catch (Exception ignored) {
-                    }
-                    return result;
-                });
+    public Map<String, Object> getInventoryByProduct(Integer productId) {
+        Inventory inv = inventoryRepository.findFirstByProductId(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tồn kho cho sản phẩm: " + productId));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("inventory", toResponse(inv));
+        try {
+            ProductResponse productInfo = productClient.getById(productId);
+            result.put("product", productInfo);
+        } catch (Exception ignored) {
+        }
+        return result;
     }
 
-    public List<Inventory> getLowStockItems() {
+    public List<InventoryResponse> getLowStockItems() {
         return inventoryRepository.findAll().stream()
                 .filter(inv -> inv.getQuantity() <= inv.getMinStockLevel())
+                .map(this::toResponse)
                 .toList();
     }
 
@@ -120,45 +133,43 @@ public class InventoryService {
         return transactionRepository.findAll();
     }
 
-    public ResponseEntity<Map<String, Object>> addInboundStock(Map<String, Object> payload) {
-        int productId = ((Number) payload.getOrDefault("productId", 0)).intValue();
-        int quantityToAdd = ((Number) payload.getOrDefault("quantity", 0)).intValue();
-        String location = (String) payload.getOrDefault("location", "KHO-A-KE-01");
-        String referenceId = String.valueOf(payload.getOrDefault("referenceId", "GRN-MANUAL"));
+    @Transactional
+    public Map<String, Object> addInboundStock(InboundStockRequest request) {
+        String location = (request.location() != null && !request.location().isBlank())
+                ? request.location().trim()
+                : "KHO-A-KE-01";
+        String referenceId = (request.referenceId() != null && !request.referenceId().isBlank())
+                ? request.referenceId().trim()
+                : "GRN-MANUAL";
 
-        if (productId <= 0 || quantityToAdd <= 0) {
-            return ResponseEntity.badRequest().body(Map.of("error", "productId và quantity phải lớn hơn 0"));
-        }
-
-        Optional<Inventory> existingOpt = inventoryRepository.findFirstByProductId(productId);
+        Optional<Inventory> existingOpt = inventoryRepository.findFirstByProductId(request.productId());
         Inventory targetInventory;
         if (existingOpt.isPresent()) {
             targetInventory = existingOpt.get();
-            targetInventory.setQuantity(targetInventory.getQuantity() + quantityToAdd);
+            targetInventory.setQuantity(targetInventory.getQuantity() + request.quantity());
             targetInventory.setLocation(location);
             targetInventory.setUpdatedAt(LocalDateTime.now().toString());
         } else {
-            targetInventory = new Inventory(productId, location, quantityToAdd, 5, LocalDateTime.now().toString());
+            targetInventory = new Inventory(request.productId(), location, request.quantity(), 5, LocalDateTime.now().toString());
         }
         targetInventory = inventoryRepository.save(targetInventory);
 
-        InventoryTransaction tx = new InventoryTransaction(
-                productId,
+        InventoryTransaction tx = transactionRepository.save(new InventoryTransaction(
+                request.productId(),
                 "INBOUND",
-                quantityToAdd,
+                request.quantity(),
                 referenceId,
                 location,
                 LocalDateTime.now().toString(),
                 targetInventory
-        );
-        tx = transactionRepository.save(tx);
+        ));
 
         try {
             notificationClient.post()
                     .uri("/api/notifications/send")
                     .body(Map.of(
                             "title", "Cập nhật tồn kho thành công",
-                            "content", "Đã cộng +" + quantityToAdd + " sản phẩm (ID: " + productId + ") vào " + location + " theo phiếu " + referenceId,
+                            "content", "Đã cộng +" + request.quantity() + " sản phẩm (ID: " + request.productId() + ") vào " + location + " theo phiếu " + referenceId,
                             "type", "INVENTORY_UPDATED",
                             "referenceId", referenceId,
                             "recipient", "WAREHOUSE_MANAGER"
@@ -168,52 +179,45 @@ public class InventoryService {
         } catch (Exception ignored) {
         }
 
-        return ResponseEntity.ok(Map.of(
+        return Map.of(
                 "message", "Đã cộng tồn kho thành công",
-                "inventory", targetInventory,
+                "inventory", toResponse(targetInventory),
                 "transaction", tx
-        ));
+        );
     }
 
-    public ResponseEntity<Map<String, Object>> adjustInventory(Map<String, Object> payload) {
-        int productId = ((Number) payload.getOrDefault("productId", 0)).intValue();
-        int actualQuantity = ((Number) payload.getOrDefault("actualQuantity", -1)).intValue();
-        String reason = String.valueOf(payload.getOrDefault("reason", "Kiểm kê định kỳ"));
+    @Transactional
+    public Map<String, Object> adjustInventory(AdjustInventoryRequest request) {
+        Inventory inv = inventoryRepository.findFirstByProductId(request.productId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tồn kho cho sản phẩm: " + request.productId()));
 
-        if (productId <= 0 || actualQuantity < 0) {
-            return ResponseEntity.badRequest().body(Map.of("error", "productId và actualQuantity không hợp lệ"));
-        }
+        String reason = (request.reason() != null && !request.reason().isBlank())
+                ? request.reason().trim()
+                : "Kiểm kê định kỳ";
 
-        Optional<Inventory> existingOpt = inventoryRepository.findFirstByProductId(productId);
-        if (existingOpt.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        Inventory inv = existingOpt.get();
         int oldQty = inv.getQuantity();
-        int diff = actualQuantity - oldQty;
-        inv.setQuantity(actualQuantity);
+        int diff = request.actualQuantity() - oldQty;
+        inv.setQuantity(request.actualQuantity());
         inv.setUpdatedAt(LocalDateTime.now().toString());
         inv = inventoryRepository.save(inv);
 
-        InventoryTransaction tx = new InventoryTransaction(
-                productId,
+        InventoryTransaction tx = transactionRepository.save(new InventoryTransaction(
+                request.productId(),
                 "ADJUSTMENT",
                 diff,
                 reason,
                 inv.getLocation(),
                 LocalDateTime.now().toString(),
                 inv
-        );
-        tx = transactionRepository.save(tx);
+        ));
 
-        return ResponseEntity.ok(Map.of(
+        return Map.of(
                 "message", "Đã điều chỉnh tồn kho theo kết quả kiểm kê",
                 "oldQuantity", oldQty,
-                "actualQuantity", actualQuantity,
+                "actualQuantity", request.actualQuantity(),
                 "difference", diff,
-                "inventory", inv,
+                "inventory", toResponse(inv),
                 "transaction", tx
-        ));
+        );
     }
 }

@@ -1,17 +1,21 @@
 package com.example.receiving_service.service;
 
+import com.example.receiving_service.dto.InspectRequest;
+import com.example.receiving_service.dto.ReceiptRequest;
+import com.example.receiving_service.dto.ReceiptResponse;
 import com.example.receiving_service.entity.Receipt;
+import com.example.receiving_service.exception.ResourceNotFoundException;
 import com.example.receiving_service.repository.ReceiptRepository;
 import jakarta.annotation.PostConstruct;
-import org.springframework.http.ResponseEntity;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class ReceivingService {
@@ -22,11 +26,16 @@ public class ReceivingService {
     private final RestClient userClient;
     private final ReceiptRepository receiptRepository;
 
-    public ReceivingService(RestClient.Builder builder, ReceiptRepository receiptRepository) {
-        this.orderClient = builder.baseUrl("http://localhost:8082").build();
-        this.inventoryClient = builder.baseUrl("http://localhost:8083").build();
-        this.notificationClient = builder.baseUrl("http://localhost:8085").build();
-        this.userClient = builder.baseUrl("http://localhost:8086").build();
+    public ReceivingService(RestClient.Builder builder,
+                            @Value("${services.order.url}") String orderUrl,
+                            @Value("${services.inventory.url}") String inventoryUrl,
+                            @Value("${services.notification.url}") String notificationUrl,
+                            @Value("${services.user.url}") String userUrl,
+                            ReceiptRepository receiptRepository) {
+        this.orderClient = builder.baseUrl(orderUrl).build();
+        this.inventoryClient = builder.baseUrl(inventoryUrl).build();
+        this.notificationClient = builder.baseUrl(notificationUrl).build();
+        this.userClient = builder.baseUrl(userUrl).build();
         this.receiptRepository = receiptRepository;
     }
 
@@ -35,12 +44,12 @@ public class ReceivingService {
         try {
             if (receiptRepository.count() == 0) {
                 receiptRepository.save(new Receipt(
-                        "GRN-2026-001", 101, 1, 20, 20, 0,
+                        "GRN-2026-001", 1, 1, 20, 20, 0,
                         "KHO-A-KE-01", 2, "Thủ kho Nguyễn Văn A",
                         "COMPLETED", LocalDateTime.now().minusDays(1).toString()
                 ));
                 receiptRepository.save(new Receipt(
-                        "GRN-2026-002", 102, 2, 15, 15, 1,
+                        "GRN-2026-002", 2, 2, 15, 15, 1,
                         "KHO-A-KE-02", 3, "Thủ kho Trần Thị B",
                         "INSPECTING", LocalDateTime.now().toString()
                 ));
@@ -49,22 +58,42 @@ public class ReceivingService {
         }
     }
 
-    public List<Receipt> getAll() {
-        return receiptRepository.findAll();
+    private ReceiptResponse toResponse(Receipt r) {
+        return new ReceiptResponse(
+                r.getId(),
+                r.getGrnCode(),
+                r.getOrderId(),
+                r.getProductId(),
+                r.getOrderedQty(),
+                r.getReceivedQty(),
+                r.getRejectedQty(),
+                r.getLocation(),
+                r.getReceivedByUserId(),
+                r.getReceivedBy(),
+                r.getStatus(),
+                r.getNote(),
+                r.getReceivedDate(),
+                r.getCompletedAt(),
+                r.getCancelledAt()
+        );
     }
 
-    public Optional<Receipt> getById(int id) {
-        return receiptRepository.findById(id);
+    public List<ReceiptResponse> getAll() {
+        return receiptRepository.findAll().stream().map(this::toResponse).toList();
     }
 
-    public Receipt create(Map<String, Object> payload) {
-        int productId = ((Number) payload.getOrDefault("productId", 1)).intValue();
-        int orderedQty = ((Number) payload.getOrDefault("orderedQty", 10)).intValue();
-        int receivedQty = ((Number) payload.getOrDefault("receivedQty", orderedQty)).intValue();
-        int rejectedQty = ((Number) payload.getOrDefault("rejectedQty", 0)).intValue();
-        String location = (String) payload.getOrDefault("location", "KHO-A-KE-01");
-        int receivedByUserId = ((Number) payload.getOrDefault("receivedByUserId", 2)).intValue();
-        String receivedBy = (String) payload.getOrDefault("receivedBy", "Thủ kho");
+    public ReceiptResponse getById(Integer id) {
+        Receipt r = receiptRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho: " + id));
+        return toResponse(r);
+    }
+
+    @Transactional
+    public ReceiptResponse create(ReceiptRequest request) {
+        int receivedByUserId = request.receivedByUserId() != null ? request.receivedByUserId() : 2;
+        String receivedBy = (request.receivedBy() != null && !request.receivedBy().isBlank())
+                ? request.receivedBy().trim()
+                : "Thủ kho";
 
         try {
             @SuppressWarnings("unchecked")
@@ -79,15 +108,13 @@ public class ReceivingService {
         }
 
         Receipt receipt = new Receipt();
-        receipt.setGrnCode((String) payload.get("grnCode"));
-        if (payload.containsKey("orderId")) {
-            receipt.setOrderId(((Number) payload.get("orderId")).intValue());
-        }
-        receipt.setProductId(productId);
-        receipt.setOrderedQty(orderedQty);
-        receipt.setReceivedQty(receivedQty);
-        receipt.setRejectedQty(rejectedQty);
-        receipt.setLocation(location);
+        receipt.setGrnCode(request.grnCode());
+        receipt.setOrderId(request.orderId());
+        receipt.setProductId(request.productId());
+        receipt.setOrderedQty(request.orderedQty());
+        receipt.setReceivedQty(request.receivedQty() != null ? request.receivedQty() : request.orderedQty());
+        receipt.setRejectedQty(request.rejectedQty() != null ? request.rejectedQty() : 0);
+        receipt.setLocation(request.location().trim());
         receipt.setReceivedByUserId(receivedByUserId);
         receipt.setReceivedBy(receivedBy);
         receipt.setStatus("INSPECTING");
@@ -100,92 +127,73 @@ public class ReceivingService {
             needsUpdate = true;
         }
         if (saved.getOrderId() == null) {
-            saved.setOrderId(100 + saved.getId());
+            saved.setOrderId(saved.getId());
             needsUpdate = true;
         }
         if (needsUpdate) {
             saved = receiptRepository.save(saved);
         }
 
-        return saved;
+        return toResponse(saved);
     }
 
-    public ResponseEntity<?> update(int id, Map<String, Object> payload) {
-        Optional<Receipt> receiptOpt = receiptRepository.findById(id);
-        if (receiptOpt.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        Receipt receipt = receiptOpt.get();
+    public ReceiptResponse update(Integer id, ReceiptRequest request) {
+        Receipt receipt = receiptRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho: " + id));
         if ("COMPLETED".equals(receipt.getStatus())) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Không thể chỉnh sửa phiếu nhập đã hoàn tất (COMPLETED)"));
+            throw new IllegalStateException("Không thể chỉnh sửa phiếu nhập đã hoàn tất (COMPLETED)");
         }
 
-        if (payload.containsKey("productId")) receipt.setProductId(((Number) payload.get("productId")).intValue());
-        if (payload.containsKey("orderedQty")) receipt.setOrderedQty(((Number) payload.get("orderedQty")).intValue());
-        if (payload.containsKey("receivedQty")) receipt.setReceivedQty(((Number) payload.get("receivedQty")).intValue());
-        if (payload.containsKey("rejectedQty")) receipt.setRejectedQty(((Number) payload.get("rejectedQty")).intValue());
-        if (payload.containsKey("location")) receipt.setLocation(String.valueOf(payload.get("location")));
-        if (payload.containsKey("receivedBy")) receipt.setReceivedBy(String.valueOf(payload.get("receivedBy")));
-
-        return ResponseEntity.ok(receiptRepository.save(receipt));
+        receipt.setProductId(request.productId());
+        receipt.setOrderedQty(request.orderedQty());
+        if (request.receivedQty() != null) receipt.setReceivedQty(request.receivedQty());
+        if (request.rejectedQty() != null) receipt.setRejectedQty(request.rejectedQty());
+        receipt.setLocation(request.location().trim());
+        if (request.receivedBy() != null && !request.receivedBy().isBlank()) {
+            receipt.setReceivedBy(request.receivedBy().trim());
+        }
+        return toResponse(receiptRepository.save(receipt));
     }
 
-    public boolean delete(int id) {
+    public void delete(Integer id) {
         if (!receiptRepository.existsById(id)) {
-            return false;
+            throw new ResourceNotFoundException("Không tìm thấy phiếu nhập kho: " + id);
         }
         receiptRepository.deleteById(id);
-        return true;
     }
 
-    public List<Receipt> getReceiptsByStatus(String status) {
-        return receiptRepository.findByStatusIgnoreCase(status);
+    public List<ReceiptResponse> getReceiptsByStatus(String status) {
+        return receiptRepository.findByStatusIgnoreCase(status).stream().map(this::toResponse).toList();
     }
 
-    public ResponseEntity<?> getPendingOrdersFromOrderService() {
-        try {
-            Object orders = orderClient.get()
-                    .uri("/api/orders")
-                    .retrieve()
-                    .body(Object.class);
-            return ResponseEntity.ok(orders);
-        } catch (Exception e) {
-            return ResponseEntity.status(503).body(Map.of(
-                    "error", "Không thể kết nối tới order-service (port 8082)",
-                    "details", e.getMessage()
-            ));
-        }
+    public Object getPendingOrdersFromOrderService() {
+        return orderClient.get()
+                .uri("/api/orders")
+                .retrieve()
+                .body(Object.class);
     }
 
-    public ResponseEntity<?> inspectGoods(int id, Map<String, Object> payload) {
-        Optional<Receipt> receiptOpt = receiptRepository.findById(id);
-        if (receiptOpt.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        Receipt receipt = receiptOpt.get();
+    public ReceiptResponse inspectGoods(Integer id, InspectRequest request) {
+        Receipt receipt = receiptRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho: " + id));
         if (!"INSPECTING".equals(receipt.getStatus())) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Chỉ có thể cập nhật kiểm đếm khi phiếu ở trạng thái INSPECTING"));
+            throw new IllegalStateException("Chỉ có thể cập nhật kiểm đếm khi phiếu ở trạng thái INSPECTING");
         }
 
-        if (payload.containsKey("receivedQty")) receipt.setReceivedQty(((Number) payload.get("receivedQty")).intValue());
-        if (payload.containsKey("rejectedQty")) receipt.setRejectedQty(((Number) payload.get("rejectedQty")).intValue());
-        if (payload.containsKey("location")) receipt.setLocation(String.valueOf(payload.get("location")));
-        if (payload.containsKey("note")) receipt.setNote(String.valueOf(payload.get("note")));
+        if (request.receivedQty() != null) receipt.setReceivedQty(request.receivedQty());
+        if (request.rejectedQty() != null) receipt.setRejectedQty(request.rejectedQty());
+        if (request.location() != null && !request.location().isBlank()) receipt.setLocation(request.location().trim());
+        if (request.note() != null) receipt.setNote(request.note().trim());
 
-        return ResponseEntity.ok(receiptRepository.save(receipt));
+        return toResponse(receiptRepository.save(receipt));
     }
 
-    public ResponseEntity<Map<String, Object>> completeReceipt(int id) {
-        Optional<Receipt> receiptOpt = receiptRepository.findById(id);
-        if (receiptOpt.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        Receipt receipt = receiptOpt.get();
+    @Transactional
+    public Map<String, Object> completeReceipt(Integer id) {
+        Receipt receipt = receiptRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho: " + id));
         if ("COMPLETED".equals(receipt.getStatus())) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Phiếu nhập kho này đã được hoàn tất trước đó"));
+            throw new IllegalStateException("Phiếu nhập kho này đã được hoàn tất trước đó");
         }
 
         int orderId = receipt.getOrderId();
@@ -201,23 +209,25 @@ public class ReceivingService {
         Receipt savedReceipt = receiptRepository.save(receipt);
 
         Map<String, Object> response = new HashMap<>();
-        response.put("receipt", savedReceipt);
+        response.put("receipt", toResponse(savedReceipt));
         response.put("acceptedQty", acceptedQty);
 
-        try {
-            Object inventoryResult = inventoryClient.post()
-                    .uri("/api/inventories/inbound")
-                    .body(Map.of(
-                            "productId", productId,
-                            "quantity", acceptedQty,
-                            "location", location,
-                            "referenceId", grnCode
-                    ))
-                    .retrieve()
-                    .body(Object.class);
-            response.put("inventorySync", inventoryResult);
-        } catch (Exception e) {
-            response.put("inventorySync", "Chưa đồng bộ được sang inventory-service: " + e.getMessage());
+        if (acceptedQty > 0) {
+            try {
+                Object inventoryResult = inventoryClient.post()
+                        .uri("/api/inventories/inbound")
+                        .body(Map.of(
+                                "productId", productId,
+                                "quantity", acceptedQty,
+                                "location", location,
+                                "referenceId", grnCode
+                        ))
+                        .retrieve()
+                        .body(Object.class);
+                response.put("inventorySync", inventoryResult);
+            } catch (Exception e) {
+                response.put("inventorySync", "Chưa đồng bộ được sang inventory-service: " + e.getMessage());
+            }
         }
 
         try {
@@ -245,22 +255,17 @@ public class ReceivingService {
         } catch (Exception ignored) {
         }
 
-        return ResponseEntity.ok(response);
+        return response;
     }
 
-    public ResponseEntity<?> cancelReceipt(int id) {
-        Optional<Receipt> receiptOpt = receiptRepository.findById(id);
-        if (receiptOpt.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        Receipt receipt = receiptOpt.get();
+    public ReceiptResponse cancelReceipt(Integer id) {
+        Receipt receipt = receiptRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu nhập kho: " + id));
         if ("COMPLETED".equals(receipt.getStatus())) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Không thể hủy phiếu nhập kho đã hoàn tất"));
+            throw new IllegalStateException("Không thể hủy phiếu nhập kho đã hoàn tất");
         }
-
         receipt.setStatus("CANCELLED");
         receipt.setCancelledAt(LocalDateTime.now().toString());
-        return ResponseEntity.ok(receiptRepository.save(receipt));
+        return toResponse(receiptRepository.save(receipt));
     }
 }

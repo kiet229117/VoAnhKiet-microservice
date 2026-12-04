@@ -1,14 +1,18 @@
 package com.example.user_service.controller;
 
-import com.example.user_service.entity.User;
+import com.example.user_service.dto.LoginRequest;
+import com.example.user_service.dto.StatusUpdateRequest;
+import com.example.user_service.dto.UserRequest;
+import com.example.user_service.dto.UserResponse;
 import com.example.user_service.service.UserService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
 
-@CrossOrigin(origins = { "http://127.0.0.1:5500", "http://localhost:5500", "http://localhost:8081", "http://localhost:8082", "http://localhost:8083", "http://localhost:8084", "http://localhost:8085" })
 @RestController
 @RequestMapping("/api/users")
 public class UserController {
@@ -19,66 +23,54 @@ public class UserController {
         this.userService = userService;
     }
 
-    // ==================== CRUD ====================
-
     @GetMapping
-    public List<User> getAllUsers() {
+    public List<UserResponse> getAllUsers() {
         return userService.getAll();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<User> getUserById(@PathVariable int id) {
-        return userService.getById(id)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public UserResponse getUserById(@PathVariable Integer id) {
+        return userService.getById(id);
     }
 
     @PostMapping
-    public ResponseEntity<User> createUser(@RequestBody Map<String, Object> payload) {
-        return ResponseEntity.ok(userService.create(payload));
+    public ResponseEntity<UserResponse> createUser(@Valid @RequestBody UserRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(userService.create(request));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<User> updateUser(
-            @PathVariable int id,
-            @RequestBody Map<String, Object> payload) {
-        return userService.update(id, payload)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public UserResponse updateUser(
+            @PathVariable Integer id,
+            @Valid @RequestBody UserRequest request) {
+        return userService.update(id, request);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Map<String, Object>> deleteUser(@PathVariable int id) {
-        if (!userService.delete(id)) {
-            return ResponseEntity.notFound().build();
-        }
+    public ResponseEntity<Map<String, Object>> deleteUser(@PathVariable Integer id) {
+        userService.delete(id);
         return ResponseEntity.ok(Map.of("message", "Đã xóa nhân viên ID = " + id));
     }
 
-    // ==================== NGHIỆP VỤ CƠ BẢN ====================
-
     @GetMapping("/role/{role}")
-    public List<User> getUsersByRole(@PathVariable String role) {
+    public List<UserResponse> getUsersByRole(@PathVariable String role) {
         return userService.getUsersByRole(role);
     }
 
     @PutMapping("/{id}/status")
-    public ResponseEntity<User> changeUserStatus(
-            @PathVariable int id,
-            @RequestBody Map<String, Object> payload) {
-        return userService.changeUserStatus(id, payload)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public UserResponse changeUserStatus(
+            @PathVariable Integer id,
+            @Valid @RequestBody StatusUpdateRequest request) {
+        return userService.changeUserStatus(id, request);
     }
 
     @PostMapping("/login")
-    public ResponseEntity<Map<String, Object>> login(@RequestBody Map<String, Object> payload) {
-        return userService.login(payload);
+    public ResponseEntity<Map<String, Object>> login(@Valid @RequestBody LoginRequest request) {
+        return userService.login(request);
     }
 
     @GetMapping("/{id}/validate-role")
     public ResponseEntity<Map<String, Object>> validateUserRole(
-            @PathVariable int id,
+            @PathVariable Integer id,
             @RequestParam String requiredRole) {
         return userService.validateUserRole(id, requiredRole);
     }

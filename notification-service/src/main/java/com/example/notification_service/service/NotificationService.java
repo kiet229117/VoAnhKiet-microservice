@@ -1,14 +1,15 @@
 package com.example.notification_service.service;
 
+import com.example.notification_service.dto.NotificationRequest;
+import com.example.notification_service.dto.NotificationResponse;
 import com.example.notification_service.entity.Notification;
+import com.example.notification_service.exception.ResourceNotFoundException;
 import com.example.notification_service.repository.NotificationRepository;
 import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class NotificationService {
@@ -24,17 +25,17 @@ public class NotificationService {
         try {
             if (notificationRepository.count() == 0) {
                 notificationRepository.save(new Notification(
-                        "Đơn nhập hàng mới #101",
-                        "Đơn đặt hàng #101 đã được tạo và đang chờ thủ kho tiếp nhận.",
+                        "Đơn nhập hàng mới PO-2026-101",
+                        "Đơn đặt hàng PO-2026-101 đã được tạo và đang chờ thủ kho tiếp nhận.",
                         "NEW_ORDER",
-                        "ORDER-101",
+                        "PO-2026-101",
                         "WAREHOUSE_KEEPER",
                         true,
                         LocalDateTime.now().minusHours(5).toString()
                 ));
                 notificationRepository.save(new Notification(
                         "Cảnh báo tồn kho thấp",
-                        "Sản phẩm Monitor (ID: 3) tại KHO-B-KE-01 chỉ còn 3 sản phẩm (Định mức tối thiểu: 5).",
+                        "Sản phẩm Monitor Dell UltraSharp 24 tại KHO-B-KE-01 chỉ còn 3 sản phẩm (Định mức tối thiểu: 5).",
                         "LOW_STOCK_ALERT",
                         "PROD-3",
                         "PURCHASING_STAFF",
@@ -46,68 +47,77 @@ public class NotificationService {
         }
     }
 
-    public List<Notification> getAll() {
-        return notificationRepository.findAll();
+    private NotificationResponse toResponse(Notification n) {
+        return new NotificationResponse(
+                n.getId(),
+                n.getTitle(),
+                n.getContent(),
+                n.getType(),
+                n.getReferenceId(),
+                n.getRecipient(),
+                n.getIsRead(),
+                n.getCreatedAt()
+        );
     }
 
-    public Optional<Notification> getById(int id) {
-        return notificationRepository.findById(id);
+    public List<NotificationResponse> getAll() {
+        return notificationRepository.findAll().stream().map(this::toResponse).toList();
     }
 
-    public Notification create(Map<String, Object> payload) {
+    public NotificationResponse getById(Integer id) {
+        Notification n = notificationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông báo: " + id));
+        return toResponse(n);
+    }
+
+    public NotificationResponse create(NotificationRequest request) {
         Notification notification = new Notification(
-                String.valueOf(payload.getOrDefault("title", "Thông báo hệ thống kho")),
-                String.valueOf(payload.getOrDefault("content", "")),
-                String.valueOf(payload.getOrDefault("type", "SYSTEM")),
-                String.valueOf(payload.getOrDefault("referenceId", "N/A")),
-                String.valueOf(payload.getOrDefault("recipient", "ALL")),
-                false,
+                request.title().trim(),
+                request.content() != null ? request.content().trim() : "",
+                (request.type() != null && !request.type().isBlank()) ? request.type().trim() : "SYSTEM",
+                (request.referenceId() != null && !request.referenceId().isBlank()) ? request.referenceId().trim() : "N/A",
+                (request.recipient() != null && !request.recipient().isBlank()) ? request.recipient().trim() : "ALL",
+                Boolean.TRUE.equals(request.isRead()),
                 LocalDateTime.now().toString()
         );
-        return notificationRepository.save(notification);
+        return toResponse(notificationRepository.save(notification));
     }
 
-    public Optional<Notification> update(int id, Map<String, Object> payload) {
-        Optional<Notification> notifOpt = notificationRepository.findById(id);
-        if (notifOpt.isEmpty()) {
-            return Optional.empty();
-        }
-
-        Notification notif = notifOpt.get();
-        if (payload.containsKey("title")) notif.setTitle(String.valueOf(payload.get("title")));
-        if (payload.containsKey("content")) notif.setContent(String.valueOf(payload.get("content")));
-        if (payload.containsKey("type")) notif.setType(String.valueOf(payload.get("type")));
-        if (payload.containsKey("recipient")) notif.setRecipient(String.valueOf(payload.get("recipient")));
-        if (payload.containsKey("isRead")) notif.setIsRead(Boolean.valueOf(String.valueOf(payload.get("isRead"))));
-
-        return Optional.of(notificationRepository.save(notif));
+    public NotificationResponse update(Integer id, NotificationRequest request) {
+        Notification notif = notificationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông báo: " + id));
+        notif.setTitle(request.title().trim());
+        if (request.content() != null) notif.setContent(request.content().trim());
+        if (request.type() != null && !request.type().isBlank()) notif.setType(request.type().trim());
+        if (request.recipient() != null && !request.recipient().isBlank()) notif.setRecipient(request.recipient().trim());
+        if (request.isRead() != null) notif.setIsRead(request.isRead());
+        return toResponse(notificationRepository.save(notif));
     }
 
-    public boolean delete(int id) {
+    public void delete(Integer id) {
         if (!notificationRepository.existsById(id)) {
-            return false;
+            throw new ResourceNotFoundException("Không tìm thấy thông báo: " + id);
         }
         notificationRepository.deleteById(id);
-        return true;
     }
 
-    public List<Notification> getUnreadNotifications() {
-        return notificationRepository.findByIsReadFalse();
+    public List<NotificationResponse> getUnreadNotifications() {
+        return notificationRepository.findByIsReadFalse().stream().map(this::toResponse).toList();
     }
 
-    public List<Notification> getNotificationsByRecipient(String recipient) {
+    public List<NotificationResponse> getNotificationsByRecipient(String recipient) {
         return notificationRepository.findAll().stream()
                 .filter(n -> recipient.equalsIgnoreCase(n.getRecipient())
                         || "ALL".equalsIgnoreCase(n.getRecipient()))
+                .map(this::toResponse)
                 .toList();
     }
 
-    public Optional<Notification> markAsRead(int id) {
-        return notificationRepository.findById(id)
-                .map(n -> {
-                    n.setIsRead(true);
-                    return notificationRepository.save(n);
-                });
+    public NotificationResponse markAsRead(Integer id) {
+        Notification n = notificationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông báo: " + id));
+        n.setIsRead(true);
+        return toResponse(notificationRepository.save(n));
     }
 
     public int markAllAsRead() {

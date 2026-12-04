@@ -1,14 +1,17 @@
 package com.example.receiving_service.controller;
 
-import com.example.receiving_service.entity.Receipt;
+import com.example.receiving_service.dto.InspectRequest;
+import com.example.receiving_service.dto.ReceiptRequest;
+import com.example.receiving_service.dto.ReceiptResponse;
 import com.example.receiving_service.service.ReceivingService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
 
-@CrossOrigin(origins = { "http://127.0.0.1:5500", "http://localhost:5500", "http://localhost:8081", "http://localhost:8082", "http://localhost:8083", "http://localhost:8085", "http://localhost:8086" })
 @RestController
 @RequestMapping("/api/receipts")
 public class ReceivingController {
@@ -19,66 +22,58 @@ public class ReceivingController {
         this.receivingService = receivingService;
     }
 
-    // ==================== CRUD ====================
-
     @GetMapping
-    public List<Receipt> getAllReceipts() {
+    public List<ReceiptResponse> getAllReceipts() {
         return receivingService.getAll();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Receipt> getReceiptById(@PathVariable int id) {
-        return receivingService.getById(id)
-                .map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.notFound().build());
+    public ReceiptResponse getReceiptById(@PathVariable Integer id) {
+        return receivingService.getById(id);
     }
 
     @PostMapping
-    public ResponseEntity<Receipt> createReceipt(@RequestBody Map<String, Object> payload) {
-        return ResponseEntity.ok(receivingService.create(payload));
+    public ResponseEntity<ReceiptResponse> createReceipt(@Valid @RequestBody ReceiptRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(receivingService.create(request));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<?> updateReceipt(
-            @PathVariable int id,
-            @RequestBody Map<String, Object> payload) {
-        return receivingService.update(id, payload);
+    public ReceiptResponse updateReceipt(
+            @PathVariable Integer id,
+            @Valid @RequestBody ReceiptRequest request) {
+        return receivingService.update(id, request);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Map<String, Object>> deleteReceipt(@PathVariable int id) {
-        if (!receivingService.delete(id)) {
-            return ResponseEntity.notFound().build();
-        }
+    public ResponseEntity<Map<String, Object>> deleteReceipt(@PathVariable Integer id) {
+        receivingService.delete(id);
         return ResponseEntity.ok(Map.of("message", "Đã xóa phiếu nhập kho ID = " + id));
     }
 
-    // ==================== NGHIỆP VỤ CƠ BẢN ====================
-
     @GetMapping("/status/{status}")
-    public List<Receipt> getReceiptsByStatus(@PathVariable String status) {
+    public List<ReceiptResponse> getReceiptsByStatus(@PathVariable String status) {
         return receivingService.getReceiptsByStatus(status);
     }
 
     @GetMapping("/orders")
-    public ResponseEntity<?> getPendingOrdersFromOrderService() {
+    public Object getPendingOrdersFromOrderService() {
         return receivingService.getPendingOrdersFromOrderService();
     }
 
     @PutMapping("/{id}/inspect")
-    public ResponseEntity<?> inspectGoods(
-            @PathVariable int id,
-            @RequestBody Map<String, Object> payload) {
-        return receivingService.inspectGoods(id, payload);
+    public ReceiptResponse inspectGoods(
+            @PathVariable Integer id,
+            @Valid @RequestBody InspectRequest request) {
+        return receivingService.inspectGoods(id, request);
     }
 
     @PutMapping("/{id}/complete")
-    public ResponseEntity<Map<String, Object>> completeReceipt(@PathVariable int id) {
+    public Map<String, Object> completeReceipt(@PathVariable Integer id) {
         return receivingService.completeReceipt(id);
     }
 
     @PutMapping("/{id}/cancel")
-    public ResponseEntity<?> cancelReceipt(@PathVariable int id) {
+    public ReceiptResponse cancelReceipt(@PathVariable Integer id) {
         return receivingService.cancelReceipt(id);
     }
 }

@@ -1,6 +1,11 @@
 package com.example.user_service.service;
 
+import com.example.user_service.dto.LoginRequest;
+import com.example.user_service.dto.StatusUpdateRequest;
+import com.example.user_service.dto.UserRequest;
+import com.example.user_service.dto.UserResponse;
 import com.example.user_service.entity.User;
+import com.example.user_service.exception.ResourceNotFoundException;
 import com.example.user_service.repository.UserRepository;
 import jakarta.annotation.PostConstruct;
 import org.springframework.http.ResponseEntity;
@@ -8,7 +13,6 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 @Service
 public class UserService {
@@ -32,118 +36,102 @@ public class UserService {
         }
     }
 
-    public List<User> getAll() {
-        return userRepository.findAll();
+    private UserResponse toResponse(User u) {
+        return new UserResponse(
+                u.getId(),
+                u.getUsername(),
+                u.getFullName(),
+                u.getRole(),
+                u.getEmail(),
+                u.getWarehouse(),
+                u.getStatus()
+        );
     }
 
-    public Optional<User> getById(int id) {
-        return userRepository.findById(id);
+    public List<UserResponse> getAll() {
+        return userRepository.findAll().stream().map(this::toResponse).toList();
     }
 
-    public User create(Map<String, Object> payload) {
-        User newUser = new User();
-        newUser.setUsername(payload.get("username") != null ? String.valueOf(payload.get("username")) : "user_" + System.currentTimeMillis());
-        newUser.setFullName(payload.get("fullName") != null ? String.valueOf(payload.get("fullName")) : "Nhân viên kho");
-        newUser.setRole((String) payload.getOrDefault("role", "WAREHOUSE_KEEPER"));
-        newUser.setEmail((String) payload.get("email"));
-        newUser.setWarehouse((String) payload.getOrDefault("warehouse", "KHO-A"));
-        newUser.setStatus((String) payload.getOrDefault("status", "ACTIVE"));
-
-        User saved = userRepository.save(newUser);
-        boolean needsUpdate = false;
-        if (!payload.containsKey("username")) {
-            saved.setUsername("user0" + saved.getId());
-            needsUpdate = true;
-        }
-        if (!payload.containsKey("fullName")) {
-            saved.setFullName("Nhân viên kho " + saved.getId());
-            needsUpdate = true;
-        }
-        if (saved.getEmail() == null || saved.getEmail().isBlank()) {
-            saved.setEmail("user" + saved.getId() + "@warehouse.vn");
-            needsUpdate = true;
-        }
-        if (needsUpdate) {
-            saved = userRepository.save(saved);
-        }
-
-        return saved;
+    public UserResponse getById(Integer id) {
+        User u = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên: " + id));
+        return toResponse(u);
     }
 
-    public Optional<User> update(int id, Map<String, Object> payload) {
-        Optional<User> userOpt = userRepository.findById(id);
-        if (userOpt.isEmpty()) {
-            return Optional.empty();
-        }
-
-        User user = userOpt.get();
-        if (payload.containsKey("username")) user.setUsername(String.valueOf(payload.get("username")));
-        if (payload.containsKey("fullName")) user.setFullName(String.valueOf(payload.get("fullName")));
-        if (payload.containsKey("role")) user.setRole(String.valueOf(payload.get("role")));
-        if (payload.containsKey("email")) user.setEmail(String.valueOf(payload.get("email")));
-        if (payload.containsKey("warehouse")) user.setWarehouse(String.valueOf(payload.get("warehouse")));
-        if (payload.containsKey("status")) user.setStatus(String.valueOf(payload.get("status")));
-
-        return Optional.of(userRepository.save(user));
+    public UserResponse create(UserRequest request) {
+        User newUser = new User(
+                request.username().trim(),
+                request.fullName().trim(),
+                request.role().trim().toUpperCase(),
+                (request.email() != null && !request.email().isBlank()) ? request.email().trim() : request.username().trim() + "@warehouse.vn",
+                (request.warehouse() != null && !request.warehouse().isBlank()) ? request.warehouse().trim() : "KHO-A",
+                (request.status() != null && !request.status().isBlank()) ? request.status().trim().toUpperCase() : "ACTIVE"
+        );
+        return toResponse(userRepository.save(newUser));
     }
 
-    public boolean delete(int id) {
+    public UserResponse update(Integer id, UserRequest request) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên: " + id));
+
+        user.setUsername(request.username().trim());
+        user.setFullName(request.fullName().trim());
+        user.setRole(request.role().trim().toUpperCase());
+        if (request.email() != null && !request.email().isBlank()) user.setEmail(request.email().trim());
+        if (request.warehouse() != null && !request.warehouse().isBlank()) user.setWarehouse(request.warehouse().trim());
+        if (request.status() != null && !request.status().isBlank()) user.setStatus(request.status().trim().toUpperCase());
+
+        return toResponse(userRepository.save(user));
+    }
+
+    public void delete(Integer id) {
         if (!userRepository.existsById(id)) {
-            return false;
+            throw new ResourceNotFoundException("Không tìm thấy nhân viên: " + id);
         }
         userRepository.deleteById(id);
-        return true;
     }
 
-    public List<User> getUsersByRole(String role) {
-        return userRepository.findByRoleIgnoreCase(role);
+    public List<UserResponse> getUsersByRole(String role) {
+        return userRepository.findByRoleIgnoreCase(role).stream().map(this::toResponse).toList();
     }
 
-    public Optional<User> changeUserStatus(int id, Map<String, Object> payload) {
-        return userRepository.findById(id).map(user -> {
-            String newStatus = String.valueOf(payload.getOrDefault("status", "INACTIVE")).toUpperCase();
-            user.setStatus(newStatus);
-            return userRepository.save(user);
-        });
+    public UserResponse changeUserStatus(Integer id, StatusUpdateRequest request) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân viên: " + id));
+        user.setStatus(request.status().trim().toUpperCase());
+        return toResponse(userRepository.save(user));
     }
 
-    public ResponseEntity<Map<String, Object>> login(Map<String, Object> payload) {
-        String username = String.valueOf(payload.getOrDefault("username", ""));
-        return userRepository.findByUsernameIgnoreCase(username)
+    public ResponseEntity<Map<String, Object>> login(LoginRequest request) {
+        return userRepository.findByUsernameIgnoreCase(request.username().trim())
                 .map(u -> {
                     if (!"ACTIVE".equalsIgnoreCase(u.getStatus())) {
                         return ResponseEntity.status(403).body(Map.<String, Object>of(
-                                "error", "Tài khoản đã bị khóa (INACTIVE)"
+                                "message", "Tài khoản đã bị khóa (INACTIVE)"
                         ));
                     }
                     return ResponseEntity.ok(Map.of(
                             "message", "Đăng nhập thành công",
-                            "user", u,
+                            "user", toResponse(u),
                             "permissions", getPermissionsForRole(u.getRole())
                     ));
                 })
                 .orElseGet(() -> ResponseEntity.status(401).body(Map.of(
-                        "error", "Không tìm thấy tài khoản: " + username
+                        "message", "Không tìm thấy tài khoản: " + request.username()
                 )));
     }
 
-    public ResponseEntity<Map<String, Object>> validateUserRole(int id, String requiredRole) {
-        Optional<User> userOpt = userRepository.findById(id);
-        if (userOpt.isEmpty()) {
-            return ResponseEntity.status(404).body(Map.of(
-                    "valid", false,
-                    "reason", "Không tồn tại nhân viên có ID = " + id
-            ));
-        }
+    public ResponseEntity<Map<String, Object>> validateUserRole(Integer id, String requiredRole) {
+        User user = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tồn tại nhân viên có ID = " + id));
 
-        User user = userOpt.get();
         String actualRole = user.getRole();
         boolean isActive = "ACTIVE".equalsIgnoreCase(user.getStatus());
         boolean hasRole = requiredRole.equalsIgnoreCase(actualRole) || "WAREHOUSE_MANAGER".equalsIgnoreCase(actualRole);
 
         return ResponseEntity.ok(Map.of(
                 "valid", isActive && hasRole,
-                "user", user,
+                "user", toResponse(user),
                 "requiredRole", requiredRole,
                 "actualRole", actualRole
         ));

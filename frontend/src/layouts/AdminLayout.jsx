@@ -18,7 +18,19 @@ export default function AdminLayout() {
           Quản lý sản phẩm
         </NavLink>
         <NavLink to="/admin/orders" className="admin-nav-link">
-          Quản lý đơn nhập hàng
+          Quản lý đơn nhập hàng (PO)
+        </NavLink>
+        <NavLink to="/admin/inventories" className="admin-nav-link">
+          Quản lý tồn kho
+        </NavLink>
+        <NavLink to="/admin/receipts" className="admin-nav-link">
+          Phiếu nhập kho (GRN)
+        </NavLink>
+        <NavLink to="/admin/users" className="admin-nav-link">
+          Nhân sự kho
+        </NavLink>
+        <NavLink to="/admin/notifications" className="admin-nav-link">
+          Thông báo hệ thống
         </NavLink>
 
         <div style={{ marginTop: "auto", paddingTop: "20px" }}>
